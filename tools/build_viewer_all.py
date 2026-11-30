@@ -33,6 +33,21 @@ def copy_json(src_base, dst):
     return False
 
 
+def unalias(x):
+    """title__t -> t in Calcite's table names, so they match PostgreSQL's aliases in the viewer."""
+    if isinstance(x, dict):
+        for k, v in x.items():
+            if k == "table" and isinstance(v, str):
+                x[k] = v.split("__", 1)[-1]
+            elif k == "tables" and isinstance(v, list):
+                x[k] = [t.split("__", 1)[-1] if isinstance(t, str) else t for t in v]
+            else:
+                unalias(v)
+    elif isinstance(x, list):
+        for v in x:
+            unalias(v)
+
+
 spec = importlib.util.spec_from_file_location("build_viewer", os.path.join(ROOT, "viz", "build_viewer.py"))
 bv = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bv)
@@ -66,8 +81,13 @@ with tempfile.TemporaryDirectory() as tmp:
         if not copy_json(os.path.join(JOB_TRACES, f"pg_{q}"), os.path.join(tmp, "traces", f"pg_{q}.json")):
             print(f"note: no PostgreSQL trace for {q}")
         for m in MODES:
-            if not copy_json(os.path.join(JOB_TRACES, f"calcite_{q}{m}"), os.path.join(tmp, "traces", f"calcite_{q}{m}.json")):
+            dst = os.path.join(tmp, "traces", f"calcite_{q}{m}.json")
+            if not copy_json(os.path.join(JOB_TRACES, f"calcite_{q}{m}"), dst):
                 print(f"note: no Calcite trace calcite_{q}{m}")
+                continue
+            d = json.load(open(dst))
+            unalias(d)
+            json.dump(d, open(dst, "w"))
     p = os.path.join(ROOT, "stats", "forced", "job", "run_forced.json")
     if os.path.exists(p):
         forced += [r for r in json.load(open(p)) if r.get("query") in QS]
